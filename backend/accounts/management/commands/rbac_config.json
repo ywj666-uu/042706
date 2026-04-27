@@ -1,0 +1,612 @@
+{
+  "version": "1.0.0",
+  "description": "健身房管理系统 RBAC 权限配置",
+  "permissions": [
+    {
+      "code": "user_view",
+      "name": "查看用户",
+      "resource": "user",
+      "action": "view",
+      "description": "查看用户信息"
+    },
+    {
+      "code": "user_create",
+      "name": "创建用户",
+      "resource": "user",
+      "action": "create",
+      "description": "创建新用户"
+    },
+    {
+      "code": "user_edit",
+      "name": "编辑用户",
+      "resource": "user",
+      "action": "edit",
+      "description": "编辑用户信息"
+    },
+    {
+      "code": "user_delete",
+      "name": "删除用户",
+      "resource": "user",
+      "action": "delete",
+      "description": "删除用户"
+    },
+    {
+      "code": "user_manage",
+      "name": "管理用户",
+      "resource": "user",
+      "action": "manage",
+      "description": "管理用户全部权限"
+    },
+    {
+      "code": "role_view",
+      "name": "查看角色",
+      "resource": "role",
+      "action": "view",
+      "description": "查看角色信息"
+    },
+    {
+      "code": "role_create",
+      "name": "创建角色",
+      "resource": "role",
+      "action": "create",
+      "description": "创建新角色"
+    },
+    {
+      "code": "role_edit",
+      "name": "编辑角色",
+      "resource": "role",
+      "action": "edit",
+      "description": "编辑角色信息"
+    },
+    {
+      "code": "role_delete",
+      "name": "删除角色",
+      "resource": "role",
+      "action": "delete",
+      "description": "删除角色"
+    },
+    {
+      "code": "role_manage",
+      "name": "管理角色",
+      "resource": "role",
+      "action": "manage",
+      "description": "管理角色全部权限"
+    },
+    {
+      "code": "permission_view",
+      "name": "查看权限",
+      "resource": "permission",
+      "action": "view",
+      "description": "查看权限信息"
+    },
+    {
+      "code": "permission_manage",
+      "name": "管理权限",
+      "resource": "permission",
+      "action": "manage",
+      "description": "管理权限全部权限"
+    },
+    {
+      "code": "user_role_view",
+      "name": "查看用户角色",
+      "resource": "user_role",
+      "action": "view",
+      "description": "查看用户角色关联"
+    },
+    {
+      "code": "user_role_manage",
+      "name": "管理用户角色",
+      "resource": "user_role",
+      "action": "manage",
+      "description": "管理用户角色关联"
+    },
+    {
+      "code": "role_permission_view",
+      "name": "查看角色权限",
+      "resource": "role_permission",
+      "action": "view",
+      "description": "查看角色权限关联"
+    },
+    {
+      "code": "role_permission_manage",
+      "name": "管理角色权限",
+      "resource": "role_permission",
+      "action": "manage",
+      "description": "管理角色权限关联"
+    },
+    {
+      "code": "member_view",
+      "name": "查看会员",
+      "resource": "member",
+      "action": "view",
+      "description": "查看会员信息"
+    },
+    {
+      "code": "member_create",
+      "name": "创建会员",
+      "resource": "member",
+      "action": "create",
+      "description": "创建新会员"
+    },
+    {
+      "code": "member_edit",
+      "name": "编辑会员",
+      "resource": "member",
+      "action": "edit",
+      "description": "编辑会员信息"
+    },
+    {
+      "code": "member_delete",
+      "name": "删除会员",
+      "resource": "member",
+      "action": "delete",
+      "description": "删除会员"
+    },
+    {
+      "code": "member_manage",
+      "name": "管理会员",
+      "resource": "member",
+      "action": "manage",
+      "description": "管理会员全部权限"
+    },
+    {
+      "code": "coach_view",
+      "name": "查看教练",
+      "resource": "coach",
+      "action": "view",
+      "description": "查看教练信息"
+    },
+    {
+      "code": "coach_create",
+      "name": "创建教练",
+      "resource": "coach",
+      "action": "create",
+      "description": "创建新教练"
+    },
+    {
+      "code": "coach_edit",
+      "name": "编辑教练",
+      "resource": "coach",
+      "action": "edit",
+      "description": "编辑教练信息"
+    },
+    {
+      "code": "coach_delete",
+      "name": "删除教练",
+      "resource": "coach",
+      "action": "delete",
+      "description": "删除教练"
+    },
+    {
+      "code": "coach_manage",
+      "name": "管理教练",
+      "resource": "coach",
+      "action": "manage",
+      "description": "管理教练全部权限"
+    },
+    {
+      "code": "course_view",
+      "name": "查看课程",
+      "resource": "course",
+      "action": "view",
+      "description": "查看课程信息"
+    },
+    {
+      "code": "course_create",
+      "name": "创建课程",
+      "resource": "course",
+      "action": "create",
+      "description": "创建新课程"
+    },
+    {
+      "code": "course_edit",
+      "name": "编辑课程",
+      "resource": "course",
+      "action": "edit",
+      "description": "编辑课程信息"
+    },
+    {
+      "code": "course_delete",
+      "name": "删除课程",
+      "resource": "course",
+      "action": "delete",
+      "description": "删除课程"
+    },
+    {
+      "code": "course_manage",
+      "name": "管理课程",
+      "resource": "course",
+      "action": "manage",
+      "description": "管理课程全部权限"
+    },
+    {
+      "code": "course_book",
+      "name": "预约课程",
+      "resource": "course",
+      "action": "book",
+      "description": "预约课程"
+    },
+    {
+      "code": "course_schedule",
+      "name": "排课",
+      "resource": "course",
+      "action": "schedule",
+      "description": "安排课程"
+    },
+    {
+      "code": "equipment_view",
+      "name": "查看器材",
+      "resource": "equipment",
+      "action": "view",
+      "description": "查看器材信息"
+    },
+    {
+      "code": "equipment_create",
+      "name": "创建器材",
+      "resource": "equipment",
+      "action": "create",
+      "description": "创建新器材"
+    },
+    {
+      "code": "equipment_edit",
+      "name": "编辑器材",
+      "resource": "equipment",
+      "action": "edit",
+      "description": "编辑器材信息"
+    },
+    {
+      "code": "equipment_delete",
+      "name": "删除器材",
+      "resource": "equipment",
+      "action": "delete",
+      "description": "删除器材"
+    },
+    {
+      "code": "equipment_manage",
+      "name": "管理器材",
+      "resource": "equipment",
+      "action": "manage",
+      "description": "管理器材全部权限"
+    },
+    {
+      "code": "equipment_book",
+      "name": "预约器材",
+      "resource": "equipment",
+      "action": "book",
+      "description": "预约器材"
+    },
+    {
+      "code": "equipment_maintenance",
+      "name": "维护器材",
+      "resource": "equipment",
+      "action": "maintenance",
+      "description": "维护和保养器材"
+    },
+    {
+      "code": "booking_view",
+      "name": "查看预约",
+      "resource": "booking",
+      "action": "view",
+      "description": "查看预约信息"
+    },
+    {
+      "code": "booking_create",
+      "name": "创建预约",
+      "resource": "booking",
+      "action": "create",
+      "description": "创建新预约"
+    },
+    {
+      "code": "booking_edit",
+      "name": "编辑预约",
+      "resource": "booking",
+      "action": "edit",
+      "description": "编辑预约信息"
+    },
+    {
+      "code": "booking_cancel",
+      "name": "取消预约",
+      "resource": "booking",
+      "action": "cancel",
+      "description": "取消预约"
+    },
+    {
+      "code": "booking_manage",
+      "name": "管理预约",
+      "resource": "booking",
+      "action": "manage",
+      "description": "管理预约全部权限"
+    },
+    {
+      "code": "finance_view",
+      "name": "查看财务",
+      "resource": "finance",
+      "action": "view",
+      "description": "查看财务信息"
+    },
+    {
+      "code": "finance_create",
+      "name": "创建交易",
+      "resource": "finance",
+      "action": "create",
+      "description": "创建财务交易"
+    },
+    {
+      "code": "finance_edit",
+      "name": "编辑交易",
+      "resource": "finance",
+      "action": "edit",
+      "description": "编辑财务交易"
+    },
+    {
+      "code": "finance_delete",
+      "name": "删除交易",
+      "resource": "finance",
+      "action": "delete",
+      "description": "删除财务交易"
+    },
+    {
+      "code": "finance_manage",
+      "name": "管理财务",
+      "resource": "finance",
+      "action": "manage",
+      "description": "管理财务全部权限"
+    },
+    {
+      "code": "finance_reconcile",
+      "name": "对账",
+      "resource": "finance",
+      "action": "reconcile",
+      "description": "财务对账"
+    },
+    {
+      "code": "finance_report",
+      "name": "生成报表",
+      "resource": "finance",
+      "action": "report",
+      "description": "生成财务报表"
+    },
+    {
+      "code": "pos_operate",
+      "name": "POS收银",
+      "resource": "finance",
+      "action": "pos",
+      "description": "POS收银操作"
+    },
+    {
+      "code": "analytics_view",
+      "name": "查看分析",
+      "resource": "analytics",
+      "action": "view",
+      "description": "查看数据分析"
+    },
+    {
+      "code": "analytics_report",
+      "name": "生成分析报告",
+      "resource": "analytics",
+      "action": "report",
+      "description": "生成分析报告"
+    },
+    {
+      "code": "analytics_predict",
+      "name": "预测分析",
+      "resource": "analytics",
+      "action": "predict",
+      "description": "执行预测分析"
+    },
+    {
+      "code": "recommendation_view",
+      "name": "查看推荐",
+      "resource": "recommendation",
+      "action": "view",
+      "description": "查看推荐结果"
+    },
+    {
+      "code": "recommendation_manage",
+      "name": "管理推荐",
+      "resource": "recommendation",
+      "action": "manage",
+      "description": "管理推荐系统"
+    },
+    {
+      "code": "churn_view",
+      "name": "查看流失预测",
+      "resource": "churn",
+      "action": "view",
+      "description": "查看流失预测结果"
+    },
+    {
+      "code": "churn_manage",
+      "name": "管理流失风险",
+      "resource": "churn",
+      "action": "manage",
+      "description": "管理流失风险"
+    },
+    {
+      "code": "churn_action",
+      "name": "执行挽留措施",
+      "resource": "churn",
+      "action": "action",
+      "description": "执行会员挽留措施"
+    },
+    {
+      "code": "check_in",
+      "name": "签到",
+      "resource": "system",
+      "action": "check_in",
+      "description": "会员签到"
+    },
+    {
+      "code": "check_out",
+      "name": "签退",
+      "resource": "system",
+      "action": "check_out",
+      "description": "会员签退"
+    },
+    {
+      "code": "report_view",
+      "name": "查看报表",
+      "resource": "system",
+      "action": "report",
+      "description": "查看系统报表"
+    },
+    {
+      "code": "settings_view",
+      "name": "查看设置",
+      "resource": "system",
+      "action": "settings",
+      "description": "查看系统设置"
+    },
+    {
+      "code": "settings_manage",
+      "name": "管理设置",
+      "resource": "system",
+      "action": "manage_settings",
+      "description": "管理系统设置"
+    }
+  ],
+  "roles": [
+    {
+      "code": "super_admin",
+      "name": "超级管理员",
+      "description": "拥有系统全部权限的管理员",
+      "is_active": true
+    },
+    {
+      "code": "admin",
+      "name": "系统管理员",
+      "description": "拥有系统管理权限的管理员",
+      "is_active": true
+    },
+    {
+      "code": "receptionist",
+      "name": "前台接待",
+      "description": "负责前台接待、会员签到、收银等工作",
+      "is_active": true
+    },
+    {
+      "code": "coach_manager",
+      "name": "教练主管",
+      "description": "负责教练管理、排课安排等工作",
+      "is_active": true
+    },
+    {
+      "code": "coach",
+      "name": "教练",
+      "description": "负责授课、私教预约等工作",
+      "is_active": true
+    },
+    {
+      "code": "financial",
+      "name": "财务人员",
+      "description": "负责财务管理、报表统计等工作",
+      "is_active": true
+    },
+    {
+      "code": "equipment_manager",
+      "name": "器材管理员",
+      "description": "负责器材管理、维护保养等工作",
+      "is_active": true
+    },
+    {
+      "code": "member",
+      "name": "会员",
+      "description": "普通会员角色",
+      "is_active": true
+    }
+  ],
+  "role_permissions": {
+    "super_admin": [
+      "user_view", "user_create", "user_edit", "user_delete", "user_manage",
+      "role_view", "role_create", "role_edit", "role_delete", "role_manage",
+      "permission_view", "permission_manage",
+      "user_role_view", "user_role_manage",
+      "role_permission_view", "role_permission_manage",
+      "member_view", "member_create", "member_edit", "member_delete", "member_manage",
+      "coach_view", "coach_create", "coach_edit", "coach_delete", "coach_manage",
+      "course_view", "course_create", "course_edit", "course_delete", "course_manage",
+      "course_book", "course_schedule",
+      "equipment_view", "equipment_create", "equipment_edit", "equipment_delete",
+      "equipment_manage", "equipment_book", "equipment_maintenance",
+      "booking_view", "booking_create", "booking_edit", "booking_cancel", "booking_manage",
+      "finance_view", "finance_create", "finance_edit", "finance_delete", "finance_manage",
+      "finance_reconcile", "finance_report", "pos_operate",
+      "analytics_view", "analytics_report", "analytics_predict",
+      "recommendation_view", "recommendation_manage",
+      "churn_view", "churn_manage", "churn_action",
+      "check_in", "check_out", "report_view", "settings_view", "settings_manage"
+    ],
+    "admin": [
+      "user_view", "user_create", "user_edit", "user_delete", "user_manage",
+      "role_view", "role_create", "role_edit", "role_delete", "role_manage",
+      "permission_view", "permission_manage",
+      "user_role_view", "user_role_manage",
+      "role_permission_view", "role_permission_manage",
+      "member_view", "member_create", "member_edit", "member_delete", "member_manage",
+      "coach_view", "coach_create", "coach_edit", "coach_delete", "coach_manage",
+      "course_view", "course_create", "course_edit", "course_delete", "course_manage",
+      "course_book", "course_schedule",
+      "equipment_view", "equipment_create", "equipment_edit", "equipment_delete",
+      "equipment_manage", "equipment_book", "equipment_maintenance",
+      "booking_view", "booking_create", "booking_edit", "booking_cancel", "booking_manage",
+      "finance_view", "finance_create", "finance_edit", "finance_delete", "finance_manage",
+      "finance_reconcile", "finance_report", "pos_operate",
+      "analytics_view", "analytics_report", "analytics_predict",
+      "recommendation_view", "recommendation_manage",
+      "churn_view", "churn_manage", "churn_action",
+      "check_in", "check_out", "report_view", "settings_view", "settings_manage"
+    ],
+    "receptionist": [
+      "user_view",
+      "member_view", "member_create", "member_edit", "member_manage",
+      "coach_view",
+      "course_view", "course_book",
+      "equipment_view", "equipment_book",
+      "booking_view", "booking_create", "booking_edit", "booking_cancel",
+      "check_in", "check_out",
+      "pos_operate",
+      "finance_view"
+    ],
+    "coach_manager": [
+      "coach_view", "coach_create", "coach_edit", "coach_delete", "coach_manage",
+      "course_view", "course_create", "course_edit", "course_delete", "course_manage",
+      "course_schedule",
+      "member_view",
+      "booking_view", "booking_manage"
+    ],
+    "coach": [
+      "coach_view",
+      "course_view", "course_book", "course_schedule",
+      "member_view",
+      "booking_view"
+    ],
+    "financial": [
+      "finance_view", "finance_create", "finance_edit", "finance_delete", "finance_manage",
+      "finance_reconcile", "finance_report", "pos_operate",
+      "member_view",
+      "report_view"
+    ],
+    "equipment_manager": [
+      "equipment_view", "equipment_create", "equipment_edit", "equipment_delete",
+      "equipment_manage", "equipment_maintenance",
+      "booking_view"
+    ],
+    "member": [
+      "member_view",
+      "course_view", "course_book",
+      "equipment_view", "equipment_book",
+      "booking_view", "booking_create", "booking_edit", "booking_cancel",
+      "check_in"
+    ]
+  },
+  "default_admin": {
+    "username": "admin",
+    "email": "admin@gym.com",
+    "is_staff": true,
+    "is_superuser": true,
+    "is_active": true,
+    "first_name": "系统",
+    "last_name": "管理员",
+    "default_role": "super_admin"
+  }
+}

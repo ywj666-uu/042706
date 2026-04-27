@@ -1,290 +1,550 @@
-from django.core.management.base import BaseCommand
-from django.db import transaction
+import json
+import os
+import sys
+import getpass
+from pathlib import Path
+from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction, IntegrityError, DatabaseError
+from django.core.exceptions import ValidationError as DjangoValidationError
 from accounts.models import User, Role, Permission, UserRole, RolePermission
 
 
 class Command(BaseCommand):
     help = 'Initialize default roles and permissions for the gym management system'
 
-    @transaction.atomic
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--config',
+            type=str,
+            help='Path to the RBAC configuration JSON file',
+            default=None
+        )
+        parser.add_argument(
+            '--password',
+            type=str,
+            help='Admin user password (not recommended, use environment variable instead)',
+            default=None
+        )
+        parser.add_argument(
+            '--force',
+            action='store_true',
+            help='Force initialization even if database is not empty',
+            default=False
+        )
+        parser.add_argument(
+            '--skip-admin',
+            action='store_true',
+            help='Skip creating default admin user',
+            default=False
+        )
+        parser.add_argument(
+            '--reset-permissions',
+            action='store_true',
+            help='Reset all permissions and reassign to roles (use with caution)',
+            default=False
+        )
+
     def handle(self, *args, **options):
-        self.stdout.write('Initializing default roles and permissions...')
+        self.config_path = options['config']
+        self.admin_password = options['password']
+        self.force = options['force']
+        self.skip_admin = options['skip_admin']
+        self.reset_permissions = options['reset_permissions']
 
-        self.create_default_permissions()
-        self.create_default_roles()
-        self.create_default_admin_user()
+        try:
+            self._execute_initialization()
+        except CommandError as e:
+            raise e
+        except Exception as e:
+            self.stderr.write(self.style.ERROR(f'Initialization failed: {str(e)}'))
+            self.stderr.write(self.style.ERROR('Transaction rolled back.'))
+            raise CommandError('Initialization failed')
 
-        self.stdout.write(self.style.SUCCESS('Successfully initialized default roles and permissions!'))
+    def _execute_initialization(self):
+        self.stdout.write('=' * 60)
+        self.stdout.write('RBAC Initialization Script')
+        self.stdout.write('=' * 60)
 
-    def create_default_permissions(self):
-        self.stdout.write('Creating default permissions...')
+        config = self._load_configuration()
+        self._validate_configuration(config)
 
-        permissions_data = [
-            ('user_view', '查看用户', 'user', 'view'),
-            ('user_create', '创建用户', 'user', 'create'),
-            ('user_edit', '编辑用户', 'user', 'edit'),
-            ('user_delete', '删除用户', 'user', 'delete'),
-            ('user_manage', '管理用户', 'user', 'manage'),
+        if not self.force:
+            self._check_database_state()
 
-            ('role_view', '查看角色', 'role', 'view'),
-            ('role_create', '创建角色', 'role', 'create'),
-            ('role_edit', '编辑角色', 'role', 'edit'),
-            ('role_delete', '删除角色', 'role', 'delete'),
-            ('role_manage', '管理角色', 'role', 'manage'),
+        with transaction.atomic():
+            self._create_permissions(config.get('permissions', []))
+            self._create_roles(config.get('roles', []))
+            self._assign_role_permissions(config.get('role_permissions', {}))
+            
+            if not self.skip_admin:
+                self._create_default_admin_user(config.get('default_admin', {}))
 
-            ('permission_view', '查看权限', 'permission', 'view'),
-            ('permission_manage', '管理权限', 'permission', 'manage'),
+        self.stdout.write(self.style.SUCCESS('\n' + '=' * 60))
+        self.stdout.write(self.style.SUCCESS('Initialization completed successfully!'))
+        self.stdout.write(self.style.SUCCESS('=' * 60))
 
-            ('user_role_view', '查看用户角色', 'user_role', 'view'),
-            ('user_role_manage', '管理用户角色', 'user_role', 'manage'),
+    def _load_configuration(self):
+        self.stdout.write('\nLoading configuration...')
 
-            ('role_permission_view', '查看角色权限', 'role_permission', 'view'),
-            ('role_permission_manage', '管理角色权限', 'role_permission', 'manage'),
+        if self.config_path:
+            config_file = Path(self.config_path)
+            if not config_file.exists():
+                raise CommandError(f'Configuration file not found: {self.config_path}')
+        else:
+            config_file = Path(__file__).parent / 'rbac_config.json'
+            if not config_file.exists():
+                self.stdout.write(self.style.WARNING(
+                    f'Default config file not found at {config_file}. '
+                    'Using embedded configuration as fallback.'
+                ))
+                return self._get_fallback_config()
 
-            ('member_view', '查看会员', 'member', 'view'),
-            ('member_create', '创建会员', 'member', 'create'),
-            ('member_edit', '编辑会员', 'member', 'edit'),
-            ('member_delete', '删除会员', 'member', 'delete'),
-            ('member_manage', '管理会员', 'member', 'manage'),
+        self.stdout.write(f'  Using configuration file: {config_file}')
 
-            ('coach_view', '查看教练', 'coach', 'view'),
-            ('coach_create', '创建教练', 'coach', 'create'),
-            ('coach_edit', '编辑教练', 'coach', 'edit'),
-            ('coach_delete', '删除教练', 'coach', 'delete'),
-            ('coach_manage', '管理教练', 'coach', 'manage'),
+        try:
+            with open(config_file, 'r', encoding='utf-8') as f:
+                config = json.load(f)
+        except json.JSONDecodeError as e:
+            raise CommandError(f'Invalid JSON in configuration file: {e}')
+        except IOError as e:
+            raise CommandError(f'Failed to read configuration file: {e}')
 
-            ('course_view', '查看课程', 'course', 'view'),
-            ('course_create', '创建课程', 'course', 'create'),
-            ('course_edit', '编辑课程', 'course', 'edit'),
-            ('course_delete', '删除课程', 'course', 'delete'),
-            ('course_manage', '管理课程', 'course', 'manage'),
-            ('course_book', '预约课程', 'course', 'book'),
-            ('course_schedule', '排课', 'course', 'schedule'),
+        config_version = config.get('version', 'unknown')
+        self.stdout.write(f'  Configuration version: {config_version}')
+        self.stdout.write(self.style.SUCCESS('  Configuration loaded successfully'))
 
-            ('equipment_view', '查看器材', 'equipment', 'view'),
-            ('equipment_create', '创建器材', 'equipment', 'create'),
-            ('equipment_edit', '编辑器材', 'equipment', 'edit'),
-            ('equipment_delete', '删除器材', 'equipment', 'delete'),
-            ('equipment_manage', '管理器材', 'equipment', 'manage'),
-            ('equipment_book', '预约器材', 'equipment', 'book'),
-            ('equipment_maintenance', '维护器材', 'equipment', 'maintenance'),
+        return config
 
-            ('booking_view', '查看预约', 'booking', 'view'),
-            ('booking_create', '创建预约', 'booking', 'create'),
-            ('booking_edit', '编辑预约', 'booking', 'edit'),
-            ('booking_cancel', '取消预约', 'booking', 'cancel'),
-            ('booking_manage', '管理预约', 'booking', 'manage'),
+    def _validate_configuration(self, config):
+        self.stdout.write('\nValidating configuration...')
 
-            ('finance_view', '查看财务', 'finance', 'view'),
-            ('finance_create', '创建交易', 'finance', 'create'),
-            ('finance_edit', '编辑交易', 'finance', 'edit'),
-            ('finance_delete', '删除交易', 'finance', 'delete'),
-            ('finance_manage', '管理财务', 'finance', 'manage'),
-            ('finance_reconcile', '对账', 'finance', 'reconcile'),
-            ('finance_report', '生成报表', 'finance', 'report'),
-            ('pos_operate', 'POS收银', 'finance', 'pos'),
+        errors = []
 
-            ('analytics_view', '查看分析', 'analytics', 'view'),
-            ('analytics_report', '生成分析报告', 'analytics', 'report'),
-            ('analytics_predict', '预测分析', 'analytics', 'predict'),
-            ('recommendation_view', '查看推荐', 'recommendation', 'view'),
-            ('recommendation_manage', '管理推荐', 'recommendation', 'manage'),
+        if 'permissions' not in config or not config['permissions']:
+            errors.append('No permissions defined in configuration')
 
-            ('churn_view', '查看流失预测', 'churn', 'view'),
-            ('churn_manage', '管理流失风险', 'churn', 'manage'),
-            ('churn_action', '执行挽留措施', 'churn', 'action'),
+        if 'roles' not in config or not config['roles']:
+            errors.append('No roles defined in configuration')
 
-            ('check_in', '签到', 'system', 'check_in'),
-            ('check_out', '签退', 'system', 'check_out'),
-            ('report_view', '查看报表', 'system', 'report'),
-            ('settings_view', '查看设置', 'system', 'settings'),
-            ('settings_manage', '管理设置', 'system', 'manage_settings'),
-        ]
+        if 'role_permissions' not in config:
+            errors.append('No role_permissions defined in configuration')
 
-        for code, name, resource, action in permissions_data:
-            permission, created = Permission.objects.get_or_create(
-                code=code,
-                defaults={
-                    'name': name,
-                    'resource': resource,
-                    'action': action,
-                    'is_active': True
-                }
-            )
-            if created:
-                self.stdout.write(f'  Created permission: {code}')
+        if errors:
+            for error in errors:
+                self.stderr.write(self.style.ERROR(f'  - {error}'))
+            raise CommandError('Configuration validation failed')
+
+        permission_codes = set()
+        for perm in config.get('permissions', []):
+            code = perm.get('code')
+            if not code:
+                errors.append('Permission without code found')
+            elif code in permission_codes:
+                errors.append(f'Duplicate permission code: {code}')
             else:
-                self.stdout.write(f'  Permission already exists: {code}')
+                permission_codes.add(code)
 
-    def create_default_roles(self):
-        self.stdout.write('Creating default roles...')
+        role_codes = set()
+        for role in config.get('roles', []):
+            code = role.get('code')
+            if not code:
+                errors.append('Role without code found')
+            elif code in role_codes:
+                errors.append(f'Duplicate role code: {code}')
+            else:
+                role_codes.add(code)
 
-        roles_data = [
-            {
-                'name': '超级管理员',
-                'code': 'super_admin',
-                'description': '拥有系统全部权限的管理员',
-            },
-            {
-                'name': '系统管理员',
-                'code': 'admin',
-                'description': '拥有系统管理权限的管理员',
-            },
-            {
-                'name': '前台接待',
-                'code': 'receptionist',
-                'description': '负责前台接待、会员签到、收银等工作',
-            },
-            {
-                'name': '教练主管',
-                'code': 'coach_manager',
-                'description': '负责教练管理、排课安排等工作',
-            },
-            {
-                'name': '教练',
-                'code': 'coach',
-                'description': '负责授课、私教预约等工作',
-            },
-            {
-                'name': '财务人员',
-                'code': 'financial',
-                'description': '负责财务管理、报表统计等工作',
-            },
-            {
-                'name': '器材管理员',
-                'code': 'equipment_manager',
-                'description': '负责器材管理、维护保养等工作',
-            },
-            {
-                'name': '会员',
-                'code': 'member',
-                'description': '普通会员角色',
-            },
-        ]
+        role_permissions = config.get('role_permissions', {})
+        for role_code, perms in role_permissions.items():
+            if role_code not in role_codes:
+                self.stdout.write(self.style.WARNING(
+                    f'  Role "{role_code}" in role_permissions but not in roles list'
+                ))
+            for perm_code in perms:
+                if perm_code not in permission_codes:
+                    self.stdout.write(self.style.WARNING(
+                        f'  Permission "{perm_code}" for role "{role_code}" not found in permissions list'
+                    ))
 
-        all_permissions = list(Permission.objects.filter(is_active=True))
+        if errors:
+            for error in errors:
+                self.stderr.write(self.style.ERROR(f'  - {error}'))
+            raise CommandError('Configuration validation failed')
+
+        self.stdout.write(self.style.SUCCESS('  Configuration validated successfully'))
+
+    def _check_database_state(self):
+        self.stdout.write('\nChecking database state...')
+
+        try:
+            user_count = User.objects.count()
+            role_count = Role.objects.count()
+            permission_count = Permission.objects.count()
+
+            self.stdout.write(f'  Users: {user_count}')
+            self.stdout.write(f'  Roles: {role_count}')
+            self.stdout.write(f'  Permissions: {permission_count}')
+
+            if user_count > 0 and not self.reset_permissions:
+                self.stdout.write(self.style.WARNING(
+                    '\n  Database is not empty. Use --force to proceed anyway.'
+                ))
+                self.stdout.write(self.style.WARNING(
+                    '  Or use --reset-permissions to only reset permissions and roles.'
+                ))
+                raise CommandError('Database is not empty. Use --force to override.')
+
+            if role_count > 0 or permission_count > 0:
+                if not self.reset_permissions:
+                    self.stdout.write(self.style.WARNING(
+                        '\n  Roles or permissions already exist in database.'
+                    ))
+                    self.stdout.write(self.style.WARNING(
+                        '  Use --reset-permissions to reset permissions and reassign them.'
+                    ))
+                else:
+                    self.stdout.write(self.style.WARNING(
+                        '\n  Will reset permissions and reassign to roles (--reset-permissions flag used).'
+                    ))
+
+        except DatabaseError as e:
+            raise CommandError(f'Failed to check database state: {e}')
+
+        self.stdout.write(self.style.SUCCESS('  Database check passed'))
+
+    def _create_permissions(self, permissions_data):
+        self.stdout.write('\nCreating/Updating permissions...')
+
+        created_count = 0
+        updated_count = 0
+        skipped_count = 0
+
+        for perm_data in permissions_data:
+            code = perm_data.get('code')
+            name = perm_data.get('name', code)
+            resource = perm_data.get('resource', 'system')
+            action = perm_data.get('action', 'view')
+            description = perm_data.get('description', '')
+            is_active = perm_data.get('is_active', True)
+
+            try:
+                permission, created = Permission.objects.get_or_create(
+                    code=code,
+                    defaults={
+                        'name': name,
+                        'resource': resource,
+                        'action': action,
+                        'description': description,
+                        'is_active': is_active
+                    }
+                )
+
+                if created:
+                    created_count += 1
+                    self.stdout.write(f'  Created permission: {code}')
+                else:
+                    needs_update = False
+                    if permission.name != name:
+                        permission.name = name
+                        needs_update = True
+                    if permission.resource != resource:
+                        permission.resource = resource
+                        needs_update = True
+                    if permission.action != action:
+                        permission.action = action
+                        needs_update = True
+                    if permission.description != description:
+                        permission.description = description
+                        needs_update = True
+                    if permission.is_active != is_active:
+                        permission.is_active = is_active
+                        needs_update = True
+
+                    if needs_update:
+                        permission.save()
+                        updated_count += 1
+                        self.stdout.write(f'  Updated permission: {code}')
+                    else:
+                        skipped_count += 1
+                        self.stdout.write(f'  Permission unchanged: {code}')
+
+            except IntegrityError as e:
+                self.stderr.write(self.style.ERROR(
+                    f'  Integrity error creating permission {code}: {e}'
+                ))
+                raise CommandError(f'Failed to create permission: {code}')
+            except Exception as e:
+                self.stderr.write(self.style.ERROR(
+                    f'  Error creating permission {code}: {e}'
+                ))
+                raise
+
+        self.stdout.write(self.style.SUCCESS(
+            f'  Permissions: {created_count} created, {updated_count} updated, {skipped_count} unchanged'
+        ))
+
+    def _create_roles(self, roles_data):
+        self.stdout.write('\nCreating/Updating roles...')
+
+        created_count = 0
+        updated_count = 0
+        skipped_count = 0
 
         for role_data in roles_data:
-            role, created = Role.objects.get_or_create(
-                code=role_data['code'],
-                defaults={
-                    'name': role_data['name'],
-                    'description': role_data['description'],
-                    'is_active': True
-                }
+            code = role_data.get('code')
+            name = role_data.get('name', code)
+            description = role_data.get('description', '')
+            is_active = role_data.get('is_active', True)
+
+            try:
+                role, created = Role.objects.get_or_create(
+                    code=code,
+                    defaults={
+                        'name': name,
+                        'description': description,
+                        'is_active': is_active
+                    }
+                )
+
+                if created:
+                    created_count += 1
+                    self.stdout.write(f'  Created role: {name} ({code})')
+                else:
+                    needs_update = False
+                    if role.name != name:
+                        role.name = name
+                        needs_update = True
+                    if role.description != description:
+                        role.description = description
+                        needs_update = True
+                    if role.is_active != is_active:
+                        role.is_active = is_active
+                        needs_update = True
+
+                    if needs_update:
+                        role.save()
+                        updated_count += 1
+                        self.stdout.write(f'  Updated role: {name} ({code})')
+                    else:
+                        skipped_count += 1
+                        self.stdout.write(f'  Role unchanged: {name} ({code})')
+
+            except IntegrityError as e:
+                self.stderr.write(self.style.ERROR(
+                    f'  Integrity error creating role {code}: {e}'
+                ))
+                raise CommandError(f'Failed to create role: {code}')
+            except Exception as e:
+                self.stderr.write(self.style.ERROR(
+                    f'  Error creating role {code}: {e}'
+                ))
+                raise
+
+        self.stdout.write(self.style.SUCCESS(
+            f'  Roles: {created_count} created, {updated_count} updated, {skipped_count} unchanged'
+        ))
+
+    def _assign_role_permissions(self, role_permissions_map):
+        self.stdout.write('\nAssigning permissions to roles...')
+
+        if self.reset_permissions:
+            self.stdout.write('  Clearing existing role permissions (--reset-permissions)...')
+            RolePermission.objects.all().delete()
+
+        all_permissions = {p.code: p for p in Permission.objects.filter(is_active=True)}
+        all_roles = {r.code: r for r in Role.objects.all()}
+
+        total_assigned = 0
+
+        for role_code, permission_codes in role_permissions_map.items():
+            if role_code not in all_roles:
+                self.stdout.write(self.style.WARNING(
+                    f'  Role "{role_code}" not found, skipping permission assignment'
+                ))
+                continue
+
+            role = all_roles[role_code]
+            current_permissions = set()
+
+            existing_relations = RolePermission.objects.filter(role=role)
+            existing_permission_ids = set()
+            for relation in existing_relations:
+                existing_permission_ids.add(relation.permission.id)
+                current_permissions.add(relation.permission.code)
+
+            permissions_to_assign = []
+            permissions_to_remove = []
+
+            for perm_code in permission_codes:
+                if perm_code in all_permissions:
+                    perm = all_permissions[perm_code]
+                    if perm.id not in existing_permission_ids:
+                        permissions_to_assign.append(RolePermission(role=role, permission=perm))
+                else:
+                    self.stdout.write(self.style.WARNING(
+                        f'  Permission "{perm_code}" for role "{role_code}" not found in database'
+                    ))
+
+            for existing in existing_relations:
+                if existing.permission.code not in permission_codes:
+                    permissions_to_remove.append(existing)
+
+            if permissions_to_assign:
+                RolePermission.objects.bulk_create(permissions_to_assign)
+                total_assigned += len(permissions_to_assign)
+                self.stdout.write(f'  Assigned {len(permissions_to_assign)} new permissions to role: {role.name}')
+
+            if permissions_to_remove:
+                for rel in permissions_to_remove:
+                    rel.delete()
+                self.stdout.write(f'  Removed {len(permissions_to_remove)} permissions from role: {role.name}')
+
+            if not permissions_to_assign and not permissions_to_remove:
+                self.stdout.write(f'  No permission changes needed for role: {role.name}')
+
+        self.stdout.write(self.style.SUCCESS(f'  Total permissions assigned: {total_assigned}'))
+
+    def _create_default_admin_user(self, admin_config):
+        self.stdout.write('\nCreating default admin user...')
+
+        username = admin_config.get('username', 'admin')
+        email = admin_config.get('email', 'admin@gym.com')
+        default_role_code = admin_config.get('default_role', 'super_admin')
+
+        try:
+            existing_user = User.objects.filter(username=username).first()
+            if existing_user:
+                self.stdout.write(self.style.WARNING(
+                    f'  User "{username}" already exists. Skipping admin user creation.'
+                ))
+                self.stdout.write(self.style.WARNING(
+                    '  If you need to reset the password, use Django admin or createsuperuser command.'
+                ))
+                return
+
+            password = self._get_admin_password()
+
+            admin_user = User.objects.create(
+                username=username,
+                email=email,
+                is_staff=True,
+                is_superuser=True,
+                is_active=True,
+                first_name=admin_config.get('first_name', '系统'),
+                last_name=admin_config.get('last_name', '管理员')
             )
-            if created:
-                self.stdout.write(f'  Created role: {role_data["name"]} ({role_data["code"]})')
-            else:
-                self.stdout.write(f'  Role already exists: {role_data["name"]} ({role_data["code"]})')
 
-            self.assign_role_permissions(role, all_permissions)
+            admin_user.set_password(password)
+            admin_user.save()
 
-    def assign_role_permissions(self, role, all_permissions):
-        permission_mapping = {
-            'super_admin': [p.code for p in all_permissions],
-            'admin': [
-                'user_view', 'user_create', 'user_edit', 'user_delete', 'user_manage',
-                'role_view', 'role_create', 'role_edit', 'role_delete', 'role_manage',
-                'permission_view', 'permission_manage',
-                'user_role_view', 'user_role_manage',
-                'role_permission_view', 'role_permission_manage',
-                'member_view', 'member_create', 'member_edit', 'member_delete', 'member_manage',
-                'coach_view', 'coach_create', 'coach_edit', 'coach_delete', 'coach_manage',
-                'course_view', 'course_create', 'course_edit', 'course_delete', 'course_manage',
-                'course_book', 'course_schedule',
-                'equipment_view', 'equipment_create', 'equipment_edit', 'equipment_delete',
-                'equipment_manage', 'equipment_book', 'equipment_maintenance',
-                'booking_view', 'booking_create', 'booking_edit', 'booking_cancel', 'booking_manage',
-                'finance_view', 'finance_create', 'finance_edit', 'finance_delete', 'finance_manage',
-                'finance_reconcile', 'finance_report', 'pos_operate',
-                'analytics_view', 'analytics_report', 'analytics_predict',
-                'recommendation_view', 'recommendation_manage',
-                'churn_view', 'churn_manage', 'churn_action',
-                'check_in', 'check_out', 'report_view', 'settings_view', 'settings_manage',
-            ],
-            'receptionist': [
-                'user_view',
-                'member_view', 'member_create', 'member_edit', 'member_manage',
-                'coach_view',
-                'course_view', 'course_book',
-                'equipment_view', 'equipment_book',
-                'booking_view', 'booking_create', 'booking_edit', 'booking_cancel',
-                'check_in', 'check_out',
-                'pos_operate',
-                'finance_view',
-            ],
-            'coach_manager': [
-                'coach_view', 'coach_create', 'coach_edit', 'coach_delete', 'coach_manage',
-                'course_view', 'course_create', 'course_edit', 'course_delete', 'course_manage',
-                'course_schedule',
-                'member_view',
-                'booking_view', 'booking_manage',
-            ],
-            'coach': [
-                'coach_view',
-                'course_view', 'course_book', 'course_schedule',
-                'member_view',
-                'booking_view',
-            ],
-            'financial': [
-                'finance_view', 'finance_create', 'finance_edit', 'finance_delete', 'finance_manage',
-                'finance_reconcile', 'finance_report', 'pos_operate',
-                'member_view',
-                'report_view',
-            ],
-            'equipment_manager': [
-                'equipment_view', 'equipment_create', 'equipment_edit', 'equipment_delete',
-                'equipment_manage', 'equipment_maintenance',
-                'booking_view',
-            ],
-            'member': [
-                'member_view',
-                'course_view', 'course_book',
-                'equipment_view', 'equipment_book',
-                'booking_view', 'booking_create', 'booking_edit', 'booking_cancel',
-                'check_in',
-            ],
-        }
+            self.stdout.write(self.style.SUCCESS(f'  Created admin user: {username}'))
+            self.stdout.write(self.style.SUCCESS(
+                '  Password has been set (not displayed for security)'
+            ))
 
-        if role.code in permission_mapping:
-            role_codes = permission_mapping[role.code]
-            permissions = [p for p in all_permissions if p.code in role_codes]
+            try:
+                super_admin_role = Role.objects.get(code=default_role_code)
+                UserRole.objects.create(user=admin_user, role=super_admin_role)
+                self.stdout.write(self.style.SUCCESS(
+                    f'  Assigned "{super_admin_role.name}" role to admin user'
+                ))
+            except Role.DoesNotExist:
+                self.stdout.write(self.style.WARNING(
+                    f'  Role "{default_role_code}" not found. Admin user created without role assignment.'
+                ))
 
-            RolePermission.objects.filter(role=role).delete()
-            RolePermission.objects.bulk_create([
-                RolePermission(role=role, permission=perm)
-                for perm in permissions
-            ])
+        except IntegrityError as e:
+            self.stderr.write(self.style.ERROR(f'  Integrity error creating admin user: {e}'))
+            raise CommandError('Failed to create admin user')
+        except DjangoValidationError as e:
+            self.stderr.write(self.style.ERROR(f'  Validation error: {e}'))
+            raise CommandError('Invalid admin user data')
+        except Exception as e:
+            self.stderr.write(self.style.ERROR(f'  Error creating admin user: {e}'))
+            raise
 
-            self.stdout.write(f'    Assigned {len(permissions)} permissions to role: {role.name}')
+    def _get_admin_password(self):
+        if self.admin_password:
+            self.stdout.write(self.style.WARNING(
+                '  Warning: Password provided via command line argument. '
+                'This is not recommended for production use.'
+            ))
+            self.stdout.write(self.style.WARNING(
+                '  Use DJANGO_ADMIN_PASSWORD environment variable instead.'
+            ))
+            return self.admin_password
 
-    def create_default_admin_user(self):
-        self.stdout.write('Creating default admin user...')
+        env_password = os.environ.get('DJANGO_ADMIN_PASSWORD')
+        if env_password:
+            self.stdout.write('  Using password from DJANGO_ADMIN_PASSWORD environment variable')
+            return env_password
 
-        admin_user, created = User.objects.get_or_create(
-            username='admin',
-            defaults={
+        if sys.stdin.isatty():
+            self.stdout.write('\nPlease set a password for the admin user.')
+            self.stdout.write('(Minimum 8 characters recommended)')
+
+            while True:
+                password1 = getpass.getpass(prompt='  Enter password: ')
+                password2 = getpass.getpass(prompt='  Confirm password: ')
+
+                if password1 != password2:
+                    self.stderr.write(self.style.ERROR('  Passwords do not match. Please try again.'))
+                    continue
+
+                if len(password1) < 8:
+                    self.stdout.write(self.style.WARNING(
+                        '  Warning: Password is less than 8 characters. '
+                        'This is not recommended for production use.'
+                    ))
+                    confirm = input('  Do you want to continue? (y/N): ')
+                    if confirm.lower() != 'y':
+                        continue
+
+                return password1
+        else:
+            raise CommandError(
+                'No password provided and not running in interactive mode. '
+                'Please set DJANGO_ADMIN_PASSWORD environment variable or use --password argument.'
+            )
+
+    def _get_fallback_config(self):
+        return {
+            'version': '1.0.0-fallback',
+            'description': 'Fallback configuration (embedded)',
+            'permissions': [
+                {'code': 'user_view', 'name': '查看用户', 'resource': 'user', 'action': 'view'},
+                {'code': 'user_create', 'name': '创建用户', 'resource': 'user', 'action': 'create'},
+                {'code': 'user_edit', 'name': '编辑用户', 'resource': 'user', 'action': 'edit'},
+                {'code': 'user_delete', 'name': '删除用户', 'resource': 'user', 'action': 'delete'},
+                {'code': 'user_manage', 'name': '管理用户', 'resource': 'user', 'action': 'manage'},
+                {'code': 'role_view', 'name': '查看角色', 'resource': 'role', 'action': 'view'},
+                {'code': 'role_create', 'name': '创建角色', 'resource': 'role', 'action': 'create'},
+                {'code': 'role_edit', 'name': '编辑角色', 'resource': 'role', 'action': 'edit'},
+                {'code': 'role_delete', 'name': '删除角色', 'resource': 'role', 'action': 'delete'},
+                {'code': 'role_manage', 'name': '管理角色', 'resource': 'role', 'action': 'manage'},
+                {'code': 'permission_view', 'name': '查看权限', 'resource': 'permission', 'action': 'view'},
+                {'code': 'permission_manage', 'name': '管理权限', 'resource': 'permission', 'action': 'manage'},
+            ],
+            'roles': [
+                {'code': 'super_admin', 'name': '超级管理员', 'description': '拥有系统全部权限', 'is_active': True},
+                {'code': 'admin', 'name': '系统管理员', 'description': '拥有系统管理权限', 'is_active': True},
+            ],
+            'role_permissions': {
+                'super_admin': ['user_view', 'user_create', 'user_edit', 'user_delete', 'user_manage',
+                               'role_view', 'role_create', 'role_edit', 'role_delete', 'role_manage',
+                               'permission_view', 'permission_manage'],
+                'admin': ['user_view', 'user_create', 'user_edit', 'user_delete', 'user_manage',
+                         'role_view', 'role_create', 'role_edit', 'role_delete', 'role_manage',
+                         'permission_view', 'permission_manage'],
+            },
+            'default_admin': {
+                'username': 'admin',
                 'email': 'admin@gym.com',
                 'is_staff': True,
                 'is_superuser': True,
                 'is_active': True,
                 'first_name': '系统',
                 'last_name': '管理员',
+                'default_role': 'super_admin'
             }
-        )
-
-        if created:
-            admin_user.set_password('admin123')
-            admin_user.save()
-            self.stdout.write(f'  Created default admin user: admin (password: admin123)')
-
-            super_admin_role = Role.objects.filter(code='super_admin').first()
-            if super_admin_role:
-                UserRole.objects.get_or_create(
-                    user=admin_user,
-                    role=super_admin_role
-                )
-                self.stdout.write(f'  Assigned super_admin role to admin user')
-        else:
-            self.stdout.write(f'  Default admin user already exists')
+        }
