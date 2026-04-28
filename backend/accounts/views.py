@@ -102,7 +102,7 @@ class RoleViewSet(viewsets.ModelViewSet):
         return RoleSerializer
 
     def get_permissions(self):
-        if self.action in ['list', 'retrieve']:
+        if self.action in ['list', 'retrieve', 'permission_detail']:
             permission_classes = [permissions.IsAuthenticated, HasAnyPermission]
             self.permission_codes = ['role_view', 'role_manage']
         else:
@@ -112,6 +112,62 @@ class RoleViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         return Role.objects.all().order_by('-created_at')
+
+    @action(detail=True, methods=['get'], url_path='permission-detail')
+    def permission_detail(self, request, pk=None):
+        role = self.get_object()
+        role_permissions = RolePermission.objects.filter(role=role).select_related('permission')
+        all_permissions = Permission.objects.filter(is_active=True).order_by('resource', 'action')
+        
+        assigned_permission_ids = set(rp.permission.id for rp in role_permissions)
+        
+        resource_tree = {}
+        for perm in all_permissions:
+            if perm.resource not in resource_tree:
+                resource_tree[perm.resource] = {
+                    'resource': perm.resource,
+                    'permissions': []
+                }
+            resource_tree[perm.resource]['permissions'].append({
+                'id': perm.id,
+                'name': perm.name,
+                'code': perm.code,
+                'action': perm.action,
+                'description': perm.description,
+                'is_assigned': perm.id in assigned_permission_ids
+            })
+
+        return Response({
+            'role': {
+                'id': role.id,
+                'name': role.name,
+                'code': role.code,
+                'description': role.description,
+                'is_active': role.is_active
+            },
+            'assigned_count': len(assigned_permission_ids),
+            'total_permissions': all_permissions.count(),
+            'resource_tree': list(resource_tree.values())
+        })
+
+    @action(detail=True, methods=['post'], url_path='assign-permissions')
+    def assign_permissions_to_role(self, request, pk=None):
+        role = self.get_object()
+        permission_ids = request.data.get('permission_ids', [])
+
+        with transaction.atomic():
+            RolePermission.objects.filter(role=role).delete()
+
+            permissions = Permission.objects.filter(id__in=permission_ids, is_active=True)
+            RolePermission.objects.bulk_create([
+                RolePermission(role=role, permission=permission)
+                for permission in permissions
+            ])
+
+        return Response(
+            {'message': '权限分配成功', 'assigned_count': permissions.count()},
+            status=status.HTTP_200_OK
+        )
 
 
 class PermissionViewSet(viewsets.ReadOnlyModelViewSet):

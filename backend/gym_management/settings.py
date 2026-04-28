@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     'bookings',
     'finance',
     'analytics',
+    'ai_training',
 ]
 
 MIDDLEWARE = [

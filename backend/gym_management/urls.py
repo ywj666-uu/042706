@@ -30,6 +30,7 @@ urlpatterns = [
     path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('api/token/verify/', TokenVerifyView.as_view(), name='token_verify'),
     path('api/accounts/', include('accounts.urls')),
+    path('api/ai-training/', include('ai_training.urls')),
 ]
 
 if settings.DEBUG:
