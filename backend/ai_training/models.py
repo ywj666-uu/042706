@@ -166,6 +166,72 @@ class FeedbackMessage(models.Model):
         return f'{self.exercise.name} - {self.feedback_type}: {self.short_message}'
 
 
+class UserConsent(models.Model):
+    CONSENT_TYPE_CHOICES = [
+        ('realtime_training', '实时训练（仅内存处理）'),
+        ('performance_analysis', '运动表现分析'),
+        ('medical_archive', '医疗级康复分析存档'),
+        ('research', '研究用途'),
+        ('marketing', '营销推广（需单独授权）'),
+    ]
+
+    DATA_RETENTION_CHOICES = [
+        ('immediate', '实时处理后立即删除'),
+        ('session_end', '会话结束后删除'),
+        ('7_days', '7天后删除'),
+        ('30_days', '30天后删除'),
+        ('1_year', '1年后删除'),
+        ('permanent', '永久存档（需特殊授权）'),
+    ]
+
+    member = models.ForeignKey('members.Member', on_delete=models.CASCADE, related_name='ai_consents', verbose_name='会员')
+    consent_type = models.CharField(max_length=50, choices=CONSENT_TYPE_CHOICES, verbose_name='授权类型')
+    data_retention_policy = models.CharField(max_length=20, choices=DATA_RETENTION_CHOICES, default='session_end', verbose_name='数据保留策略')
+    
+    consent_signed = models.BooleanField(default=False, verbose_name='是否已签署授权')
+    consent_signed_at = models.DateTimeField(blank=True, null=True, verbose_name='授权签署时间')
+    consent_expires_at = models.DateTimeField(blank=True, null=True, verbose_name='授权过期时间')
+    
+    signed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, blank=True, null=True, related_name='consent_signed_by', verbose_name='见证人（教练/员工）')
+    
+    consent_document_reference = models.CharField(max_length=255, blank=True, null=True, verbose_name='授权文档引用（如PDF存储位置）')
+    consent_document_hash = models.CharField(max_length=64, blank=True, null=True, verbose_name='授权文档哈希值（SHA256）')
+    
+    data_usage_purpose = models.TextField(blank=True, null=True, verbose_name='数据使用目的说明')
+    additional_notes = models.TextField(blank=True, null=True, verbose_name='附加说明')
+    
+    is_active = models.BooleanField(default=True, verbose_name='授权是否有效')
+    revoked_at = models.DateTimeField(blank=True, null=True, verbose_name='撤销时间')
+    revoked_reason = models.TextField(blank=True, null=True, verbose_name='撤销原因')
+    
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'ai_user_consents'
+        verbose_name = '用户授权记录'
+        verbose_name_plural = '用户授权记录'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.member.member_number if self.member else "N/A"} - {self.get_consent_type_display()}'
+
+    def revoke(self, reason='用户主动撤销'):
+        self.is_active = False
+        self.revoked_at = timezone.now()
+        self.revoked_reason = reason
+        self.save()
+
+    def is_valid(self):
+        if not self.consent_signed or not self.is_active:
+            return False
+        if self.revoked_at:
+            return False
+        if self.consent_expires_at and self.consent_expires_at < timezone.now():
+            return False
+        return True
+
+
 class TrainingSession(models.Model):
     STATUS_CHOICES = [
         ('pending', '待开始'),
@@ -242,15 +308,28 @@ class PoseAnalysis(models.Model):
     
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='分析状态')
     
-    keypoints_data = models.JSONField(blank=True, null=True, verbose_name='关键点数据(JSON)')
     pose_score = models.IntegerField(blank=True, null=True, verbose_name='姿态评分(0-100)')
     confidence_score = models.DecimalField(max_digits=5, decimal_places=2, blank=True, null=True, verbose_name='置信度')
     
     has_issues = models.BooleanField(default=False, verbose_name='是否存在问题')
-    issues_detected = models.JSONField(blank=True, null=True, verbose_name='检测到的问题(JSON)')
-    recommendations = models.JSONField(blank=True, null=True, verbose_name='建议(JSON)')
     
-    image_frame = models.ImageField(upload_to='pose_frames/', blank=True, null=True, verbose_name='帧图像')
+    left_shoulder_angle = models.IntegerField(blank=True, null=True, verbose_name='左肩角度(度)')
+    right_shoulder_angle = models.IntegerField(blank=True, null=True, verbose_name='右肩角度(度)')
+    left_elbow_angle = models.IntegerField(blank=True, null=True, verbose_name='左肘角度(度)')
+    right_elbow_angle = models.IntegerField(blank=True, null=True, verbose_name='右肘角度(度)')
+    left_hip_angle = models.IntegerField(blank=True, null=True, verbose_name='左髋角度(度)')
+    right_hip_angle = models.IntegerField(blank=True, null=True, verbose_name='右髋角度(度)')
+    left_knee_angle = models.IntegerField(blank=True, null=True, verbose_name='左膝角度(度)')
+    right_knee_angle = models.IntegerField(blank=True, null=True, verbose_name='右膝角度(度)')
+    left_ankle_angle = models.IntegerField(blank=True, null=True, verbose_name='左踝角度(度)')
+    right_ankle_angle = models.IntegerField(blank=True, null=True, verbose_name='右踝角度(度)')
+    
+    torso_bend_angle = models.IntegerField(blank=True, null=True, verbose_name='躯干弯曲角度(度)')
+    head_tilt_angle = models.IntegerField(blank=True, null=True, verbose_name='头部倾斜角度(度)')
+    
+    shoulder_symmetry = models.DecimalField(max_digits=5, decimal_places=2, blank=True, null=True, verbose_name='肩部对称性(%)')
+    hip_symmetry = models.DecimalField(max_digits=5, decimal_places=2, blank=True, null=True, verbose_name='髋部对称性(%)')
+    knee_symmetry = models.DecimalField(max_digits=5, decimal_places=2, blank=True, null=True, verbose_name='膝部对称性(%)')
     
     processed_at = models.DateTimeField(blank=True, null=True, verbose_name='处理时间')
     processing_duration_ms = models.IntegerField(blank=True, null=True, verbose_name='处理耗时(毫秒)')
@@ -357,3 +436,112 @@ class RealtimeSession(models.Model):
 
     def __str__(self):
         return f'{self.session_code} - {self.get_status_display()}'
+
+
+class ArchivedBiometricData(models.Model):
+    ARCHIVE_STATUS_CHOICES = [
+        ('pending_encryption', '待加密'),
+        ('encrypting', '加密中'),
+        ('archived', '已归档'),
+        ('pending_deletion', '待删除'),
+        ('deleted', '已删除'),
+    ]
+
+    STORAGE_TYPE_CHOICES = [
+        ('local_encrypted', '本地加密存储'),
+        ('cloud_encrypted', '云端加密存储'),
+        ('cold_storage', '冷存储'),
+    ]
+
+    session_code = models.CharField(max_length=30, verbose_name='会话编号')
+    training_session = models.ForeignKey(TrainingSession, on_delete=models.SET_NULL, blank=True, null=True, related_name='archived_data', verbose_name='关联训练会话')
+    member = models.ForeignKey('members.Member', on_delete=models.SET_NULL, blank=True, null=True, related_name='archived_biometric_data', verbose_name='会员')
+    
+    consent = models.ForeignKey(UserConsent, on_delete=models.PROTECT, related_name='archived_data', verbose_name='关联授权记录')
+    
+    archive_status = models.CharField(max_length=30, choices=ARCHIVE_STATUS_CHOICES, default='pending_encryption', verbose_name='归档状态')
+    storage_type = models.CharField(max_length=30, choices=STORAGE_TYPE_CHOICES, default='local_encrypted', verbose_name='存储类型')
+    
+    storage_location = models.CharField(max_length=500, verbose_name='存储位置（加密引用，非直接路径）')
+    encryption_key_reference = models.CharField(max_length=255, blank=True, null=True, verbose_name='加密密钥引用（密钥管理系统中的标识）')
+    
+    data_hash_sha256 = models.CharField(max_length=64, verbose_name='数据哈希值（SHA256）')
+    data_size_bytes = models.BigIntegerField(verbose_name='数据大小(字节)')
+    frame_count = models.IntegerField(default=0, verbose_name='帧数量')
+    
+    archive_started_at = models.DateTimeField(auto_now_add=True, verbose_name='归档开始时间')
+    archive_completed_at = models.DateTimeField(blank=True, null=True, verbose_name='归档完成时间')
+    scheduled_deletion_at = models.DateTimeField(blank=True, null=True, verbose_name='计划删除时间')
+    actual_deletion_at = models.DateTimeField(blank=True, null=True, verbose_name='实际删除时间')
+    
+    access_count = models.IntegerField(default=0, verbose_name='访问次数')
+    last_accessed_at = models.DateTimeField(blank=True, null=True, verbose_name='最后访问时间')
+    last_accessed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, blank=True, null=True, related_name='accessed_archives', verbose_name='最后访问人')
+    
+    archive_notes = models.TextField(blank=True, null=True, verbose_name='归档备注')
+    deletion_reason = models.TextField(blank=True, null=True, verbose_name='删除原因')
+    
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'ai_archived_biometric_data'
+        verbose_name = '生物特征数据归档记录'
+        verbose_name_plural = '生物特征数据归档记录'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.session_code} - {self.get_archive_status_display()}'
+
+    def mark_deleted(self, reason='数据保留期限到期'):
+        self.archive_status = 'deleted'
+        self.actual_deletion_at = timezone.now()
+        self.deletion_reason = reason
+        self.save()
+
+
+class DataPurgeLog(models.Model):
+    PURGE_TYPE_CHOICES = [
+        ('session_end', '会话结束自动清理'),
+        ('scheduled', '定时任务清理'),
+        ('manual', '手动触发清理'),
+        ('user_request', '用户请求删除'),
+        ('retention_expiry', '保留期限到期'),
+    ]
+
+    PURGE_STATUS_CHOICES = [
+        ('pending', '待处理'),
+        ('in_progress', '处理中'),
+        ('completed', '已完成'),
+        ('failed', '失败'),
+        ('partially_failed', '部分失败'),
+    ]
+
+    purge_type = models.CharField(max_length=30, choices=PURGE_TYPE_CHOICES, verbose_name='清理类型')
+    purge_status = models.CharField(max_length=30, choices=PURGE_STATUS_CHOICES, default='pending', verbose_name='清理状态')
+    
+    member = models.ForeignKey('members.Member', on_delete=models.SET_NULL, blank=True, null=True, related_name='data_purge_logs', verbose_name='会员（可选）')
+    session_code = models.CharField(max_length=30, blank=True, null=True, verbose_name='会话编号（可选）')
+    
+    data_description = models.TextField(verbose_name='清理数据描述')
+    records_count = models.IntegerField(default=0, verbose_name='清理记录数量')
+    data_size_bytes = models.BigIntegerField(default=0, verbose_name='清理数据大小(字节)')
+    
+    purge_started_at = models.DateTimeField(auto_now_add=True, verbose_name='清理开始时间')
+    purge_completed_at = models.DateTimeField(blank=True, null=True, verbose_name='清理完成时间')
+    
+    triggered_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, blank=True, null=True, related_name='triggered_purges', verbose_name='触发人（管理员/员工）')
+    
+    purge_details = models.JSONField(blank=True, null=True, verbose_name='清理详情（JSON）')
+    error_message = models.TextField(blank=True, null=True, verbose_name='错误信息')
+    
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'ai_data_purge_logs'
+        verbose_name = '数据清理日志'
+        verbose_name_plural = '数据清理日志'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.get_purge_type_display()} - {self.get_purge_status_display()} - {self.created_at}'

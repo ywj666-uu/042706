@@ -1,7 +1,8 @@
 from rest_framework import serializers
 from ai_training.models import (
     Exercise, KeypointStandard, FeedbackMessage,
-    TrainingSession, PoseAnalysis, FeedbackLog, RealtimeSession
+    TrainingSession, PoseAnalysis, FeedbackLog, RealtimeSession,
+    UserConsent, ArchivedBiometricData, DataPurgeLog
 )
 
 
@@ -138,12 +139,36 @@ class PoseAnalysisSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'training_session', 'frame_number', 'timestamp',
             'relative_time_seconds', 'status',
-            'keypoints_data', 'pose_score', 'confidence_score',
-            'has_issues', 'issues_detected', 'recommendations',
-            'image_frame', 'processed_at', 'processing_duration_ms',
+            'pose_score', 'confidence_score',
+            'has_issues',
+            'left_shoulder_angle', 'right_shoulder_angle',
+            'left_elbow_angle', 'right_elbow_angle',
+            'left_hip_angle', 'right_hip_angle',
+            'left_knee_angle', 'right_knee_angle',
+            'left_ankle_angle', 'right_ankle_angle',
+            'torso_bend_angle', 'head_tilt_angle',
+            'shoulder_symmetry', 'hip_symmetry', 'knee_symmetry',
+            'processed_at', 'processing_duration_ms',
             'created_at'
         ]
         read_only_fields = ['id', 'timestamp', 'created_at']
+
+
+class PoseAnalysisCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PoseAnalysis
+        fields = [
+            'training_session', 'frame_number', 'relative_time_seconds',
+            'status', 'pose_score', 'confidence_score',
+            'has_issues',
+            'left_shoulder_angle', 'right_shoulder_angle',
+            'left_elbow_angle', 'right_elbow_angle',
+            'left_hip_angle', 'right_hip_angle',
+            'left_knee_angle', 'right_knee_angle',
+            'left_ankle_angle', 'right_ankle_angle',
+            'torso_bend_angle', 'head_tilt_angle',
+            'shoulder_symmetry', 'hip_symmetry', 'knee_symmetry',
+        ]
 
 
 class FeedbackLogSerializer(serializers.ModelSerializer):
@@ -278,3 +303,143 @@ class RealtimeSessionCreateSerializer(serializers.ModelSerializer):
             'member', 'coach', 'device_id', 'camera_type',
             'voice_enabled', 'voice_volume', 'feedback_frequency'
         ]
+
+
+class UserConsentSerializer(serializers.ModelSerializer):
+    member_info = serializers.SerializerMethodField()
+    signed_by_info = serializers.SerializerMethodField()
+    is_valid = serializers.ReadOnlyField()
+
+    class Meta:
+        model = UserConsent
+        fields = [
+            'id', 'member', 'member_info',
+            'consent_type', 'data_retention_policy',
+            'consent_signed', 'consent_signed_at', 'consent_expires_at',
+            'signed_by', 'signed_by_info',
+            'consent_document_reference', 'consent_document_hash',
+            'data_usage_purpose', 'additional_notes',
+            'is_active', 'revoked_at', 'revoked_reason',
+            'is_valid',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = ['id', 'is_valid', 'created_at', 'updated_at']
+
+    def get_member_info(self, obj):
+        if obj.member:
+            return {
+                'id': obj.member.id,
+                'member_number': obj.member.member_number,
+                'username': obj.member.user.username if obj.member.user else None
+            }
+        return None
+
+    def get_signed_by_info(self, obj):
+        if obj.signed_by:
+            return {
+                'id': obj.signed_by.id,
+                'username': obj.signed_by.username,
+                'full_name': obj.signed_by.get_full_name()
+            }
+        return None
+
+
+class UserConsentCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = UserConsent
+        fields = [
+            'member', 'consent_type', 'data_retention_policy',
+            'consent_signed', 'consent_expires_at',
+            'signed_by', 'consent_document_reference', 'consent_document_hash',
+            'data_usage_purpose', 'additional_notes'
+        ]
+
+
+class ArchivedBiometricDataSerializer(serializers.ModelSerializer):
+    consent_info = serializers.SerializerMethodField()
+    member_info = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ArchivedBiometricData
+        fields = [
+            'id', 'session_code', 'training_session',
+            'member', 'member_info', 'consent', 'consent_info',
+            'archive_status', 'storage_type',
+            'storage_location', 'encryption_key_reference',
+            'data_hash_sha256', 'data_size_bytes', 'frame_count',
+            'archive_started_at', 'archive_completed_at',
+            'scheduled_deletion_at', 'actual_deletion_at',
+            'access_count', 'last_accessed_at', 'last_accessed_by',
+            'archive_notes', 'deletion_reason',
+            'created_at', 'updated_at'
+        ]
+        read_only_fields = [
+            'id', 'archive_started_at', 'created_at', 'updated_at',
+            'access_count', 'last_accessed_at', 'last_accessed_by'
+        ]
+
+    def get_consent_info(self, obj):
+        if obj.consent:
+            return {
+                'id': obj.consent.id,
+                'consent_type': obj.consent.consent_type,
+                'consent_type_display': obj.consent.get_consent_type_display(),
+                'data_retention_policy': obj.consent.data_retention_policy
+            }
+        return None
+
+    def get_member_info(self, obj):
+        if obj.member:
+            return {
+                'id': obj.member.id,
+                'member_number': obj.member.member_number,
+                'username': obj.member.user.username if obj.member.user else None
+            }
+        return None
+
+
+class ArchivedBiometricDataCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ArchivedBiometricData
+        fields = [
+            'session_code', 'training_session', 'member', 'consent',
+            'storage_type', 'storage_location', 'encryption_key_reference',
+            'data_hash_sha256', 'data_size_bytes', 'frame_count',
+            'scheduled_deletion_at', 'archive_notes'
+        ]
+
+
+class DataPurgeLogSerializer(serializers.ModelSerializer):
+    member_info = serializers.SerializerMethodField()
+    triggered_by_info = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DataPurgeLog
+        fields = [
+            'id', 'purge_type', 'purge_status',
+            'member', 'member_info', 'session_code',
+            'data_description', 'records_count', 'data_size_bytes',
+            'purge_started_at', 'purge_completed_at',
+            'triggered_by', 'triggered_by_info',
+            'purge_details', 'error_message',
+            'created_at'
+        ]
+        read_only_fields = ['id', 'purge_started_at', 'created_at']
+
+    def get_member_info(self, obj):
+        if obj.member:
+            return {
+                'id': obj.member.id,
+                'member_number': obj.member.member_number,
+                'username': obj.member.user.username if obj.member.user else None
+            }
+        return None
+
+    def get_triggered_by_info(self, obj):
+        if obj.triggered_by:
+            return {
+                'id': obj.triggered_by.id,
+                'username': obj.triggered_by.username,
+                'full_name': obj.triggered_by.get_full_name()
+            }
+        return None
