@@ -31,6 +31,8 @@ urlpatterns = [
     path('api/token/verify/', TokenVerifyView.as_view(), name='token_verify'),
     path('api/accounts/', include('accounts.urls')),
     path('api/ai-training/', include('ai_training.urls')),
+    path('api/fl/', include('federated_learning.urls')),
+    path('api/webxr/', include('webxr_fitness.urls')),
 ]
 
 if settings.DEBUG:

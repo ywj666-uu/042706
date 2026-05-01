@@ -50,6 +50,8 @@ INSTALLED_APPS = [
     'finance',
     'analytics',
     'ai_training',
+    'federated_learning',
+    'webxr_fitness',
 ]
 
 MIDDLEWARE = [
