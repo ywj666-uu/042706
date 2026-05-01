@@ -12,9 +12,16 @@
 - 只传输模型参数/梯度，不传输原始数据
 - 模型参数加密存储
 - 可选差分隐私保护
+
+鲁棒性增强（针对长春复杂网络环境）：
+- 超时控制机制
+- 严格的参数校验
+- 异常捕获与容错
+- 部分客户端失败时继续聚合
 """
 
 import logging
+import json
 from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -35,11 +42,19 @@ from federated_learning.serializers import (
     AggregationResultSerializer
 )
 from federated_learning import (
-    create_fl_server, ModelType, PrivacyLevel, AggregationAlgorithm
+    create_fl_server, ModelType, PrivacyLevel, AggregationAlgorithm,
+    FedAvgAggregator, ModelParameters
+)
+from federated_learning.robust_aggregator import (
+    RobustAggregator, create_robust_aggregator,
+    validate_parameters, ValidationErrorCode
 )
 from accounts.permissions import HasAnyPermission
 
 logger = logging.getLogger(__name__)
+
+AGGREGATION_TIMEOUT_SECONDS = 300
+MAX_PARAM_SIZE_BYTES = 50 * 1024 * 1024
 
 
 class GymClientViewSet(viewsets.ModelViewSet):
@@ -208,34 +223,146 @@ class ClientUpdateViewSet(viewsets.ModelViewSet):
         2. 校验客户端身份
         3. 存储加密的参数
         4. 触发聚合检查
-        """
-        serializer = ClientUpdateCreateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
         
-        validated_data = serializer.validated_data
+        【鲁棒性增强】
+        - 严格的参数格式校验
+        - 数据大小限制
+        - 数值范围检查
+        - 完整的错误日志
+        """
+        client_id = request.data.get('client_id')
+        model_version = request.data.get('model_version')
+        parameters = request.data.get('parameters')
+        sample_count = request.data.get('sample_count', 0)
+        epochs_trained = request.data.get('epochs_trained', 0)
+        privacy_budget_used = request.data.get('privacy_budget_used', 0.0)
+        
+        validation_errors = []
+        
+        if not client_id:
+            validation_errors.append({
+                'code': ValidationErrorCode.MISSING_FIELD.value,
+                'message': '缺少 client_id 字段',
+                'field': 'client_id'
+            })
+        
+        if not model_version:
+            validation_errors.append({
+                'code': ValidationErrorCode.MISSING_FIELD.value,
+                'message': '缺少 model_version 字段',
+                'field': 'model_version'
+            })
+        
+        if parameters is None:
+            validation_errors.append({
+                'code': ValidationErrorCode.MISSING_FIELD.value,
+                'message': '缺少 parameters 字段',
+                'field': 'parameters'
+            })
+        
+        if validation_errors:
+            logger.warning(
+                f"模型更新提交失败 - 缺少必填字段: "
+                f"{[e['field'] for e in validation_errors]}"
+            )
+            return Response(
+                {
+                    'success': False,
+                    'errors': validation_errors,
+                    'message': '请求参数不完整'
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
         
         try:
             client = GymClient.objects.get(
-                client_id=validated_data['client_id'],
+                client_id=client_id,
                 is_active=True
             )
         except GymClient.DoesNotExist:
+            logger.warning(f"客户端不存在或未激活: {client_id}")
             return Response(
-                {'error': '客户端不存在或未激活'},
+                {
+                    'success': False,
+                    'error': '客户端不存在或未激活',
+                    'client_id': client_id
+                },
                 status=status.HTTP_404_NOT_FOUND
             )
+        
+        if parameters is not None:
+            try:
+                param_size = len(json.dumps(parameters).encode('utf-8'))
+                if param_size > MAX_PARAM_SIZE_BYTES:
+                    logger.warning(
+                        f"客户端 {client_id} 提交的参数过大: "
+                        f"{param_size} 字节 > 限制 {MAX_PARAM_SIZE_BYTES} 字节"
+                    )
+                    return Response(
+                        {
+                            'success': False,
+                            'error': '参数数据过大',
+                            'size_bytes': param_size,
+                            'max_allowed_bytes': MAX_PARAM_SIZE_BYTES,
+                            'recommendation': (
+                                '请检查模型参数是否包含不必要的数据。'
+                                '联邦学习只需要传递模型权重，不应该包含任何训练数据。'
+                            )
+                        },
+                        status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+                    )
+            except Exception as e:
+                logger.warning(f"参数大小检查异常: {e}")
+        
+        if parameters is not None:
+            validation_result = validate_parameters(
+                parameters,
+                sample_count=sample_count,
+                epochs_trained=epochs_trained,
+                strict_mode=True
+            )
+            
+            if not validation_result.is_valid:
+                logger.error(
+                    f"客户端 {client_id} 参数校验失败: "
+                    f"{validation_result.error_count} 个错误"
+                )
+                
+                for error in validation_result.errors:
+                    logger.error(f"  - {error['code']}: {error['message']}")
+                
+                return Response(
+                    {
+                        'success': False,
+                        'error': '参数校验失败',
+                        'validation_errors': validation_result.errors,
+                        'validation_warnings': validation_result.warnings,
+                        'recommendation': (
+                            '请检查模型参数格式。常见问题：'
+                            '1. 包含 NaN 或 Infinity 值'
+                            '2. 参数结构不完整'
+                            '3. 数值超出合理范围'
+                        )
+                    },
+                    status=status.HTTP_422_UNPROCESSABLE_ENTITY
+                )
+            
+            if validation_result.warnings:
+                logger.info(
+                    f"客户端 {client_id} 参数有 {validation_result.warning_count} 个警告"
+                )
         
         try:
             with transaction.atomic():
                 update = ClientUpdate(
                     client=client,
-                    model_version=validated_data['model_version'],
-                    sample_count=validated_data.get('sample_count', 0),
-                    epochs_trained=validated_data.get('epochs_trained', 0),
-                    privacy_budget_used=validated_data.get('privacy_budget_used', 0.0),
+                    model_version=model_version,
+                    sample_count=sample_count,
+                    epochs_trained=epochs_trained,
+                    privacy_budget_used=privacy_budget_used,
                     status='pending',
                 )
-                update.set_parameters(validated_data['parameters'])
+                update.set_parameters(parameters)
                 update.save()
                 
                 client.total_updates_contributed += 1
@@ -247,21 +374,31 @@ class ClientUpdateViewSet(viewsets.ModelViewSet):
                 logger.info(
                     f"客户端 {client.client_id} 提交模型更新成功. "
                     f"样本数: {update.sample_count}, "
+                    f"训练轮数: {update.epochs_trained}, "
                     f"当前待聚合更新数: {pending_updates}"
                 )
                 
-                return Response({
+                response_data = {
                     'success': True,
                     'update_id': update.id,
                     'message': '模型更新已接收',
                     'pending_updates': pending_updates,
                     'queued_for_aggregation': pending_updates >= 2,
-                })
+                }
+                
+                if validation_result and validation_result.warnings:
+                    response_data['validation_warnings'] = validation_result.warnings
+                
+                return Response(response_data)
                 
         except Exception as e:
-            logger.error(f"提交模型更新失败: {e}")
+            logger.error(f"提交模型更新失败: {e}", exc_info=True)
             return Response(
-                {'error': str(e)},
+                {
+                    'success': False,
+                    'error': '服务器内部错误',
+                    'error_detail': str(e) if settings.DEBUG else None
+                },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -389,20 +526,40 @@ class FederatedLearningAdminViewSet(viewsets.ViewSet):
         执行模型聚合
         
         使用 FedAvg 算法聚合待处理的客户端更新
+        
+        【鲁棒性增强（针对长春复杂网络环境）】
+        1. 超时控制机制：自动剔除未在规定时间内提交的客户端
+        2. 参数校验：聚合前过滤格式错误或数据异常的更新
+        3. 异常容错：部分客户端异常不影响整体聚合
+        4. 部分聚合：允许使用有效客户端完成聚合
         """
         model_type = request.data.get('model_type', 'pose_estimation')
         min_clients = request.data.get('min_clients', 2)
         max_clients = request.data.get('max_clients', 10)
+        timeout_seconds = request.data.get('timeout_seconds', AGGREGATION_TIMEOUT_SECONDS)
+        allow_partial_aggregation = request.data.get('allow_partial_aggregation', True)
         
         pending_updates = ClientUpdate.objects.filter(
             status='pending'
-        ).select_related('client')
+        ).select_related('client').order_by('submitted_at')
         
-        if pending_updates.count() < min_clients:
+        total_pending = pending_updates.count()
+        
+        logger.info(
+            f"开始模型聚合: "
+            f"model_type={model_type}, "
+            f"min_clients={min_clients}, "
+            f"max_clients={max_clients}, "
+            f"timeout={timeout_seconds}s, "
+            f"total_pending={total_pending}"
+        )
+        
+        if total_pending < min_clients:
             return Response({
                 'success': False,
-                'message': f'待聚合更新不足: 需要 {min_clients}，实际 {pending_updates.count()}',
-                'pending_count': pending_updates.count(),
+                'message': f'待聚合更新不足: 需要 {min_clients}，实际 {total_pending}',
+                'pending_count': total_pending,
+                'min_required': min_clients,
             })
         
         try:
@@ -411,41 +568,138 @@ class FederatedLearningAdminViewSet(viewsets.ViewSet):
                 is_active=True
             ).latest('training_round')
         except GlobalModel.DoesNotExist:
+            logger.error(f"未找到类型为 {model_type} 的活跃模型")
             return Response(
                 {'error': f'未找到类型为 {model_type} 的活跃模型'},
                 status=status.HTTP_404_NOT_FOUND
             )
         
-        selected_updates = list(pending_updates[:max_clients])
+        robust_aggregator = create_robust_aggregator(
+            min_clients=min_clients,
+            max_clients=max_clients,
+            timeout_seconds=timeout_seconds,
+            strict_validation=True,
+            allow_partial_aggregation=allow_partial_aggregation,
+        )
         
-        try:
-            from federated_learning import FedAvgAggregator, PrivacyLevel, ModelParameters
+        robust_aggregator.start_aggregation_round()
+        
+        client_updates_list = []
+        expected_client_ids = []
+        
+        for update in pending_updates:
+            client_id = update.client.client_id if update.client else f'unknown_{update.id}'
+            expected_client_ids.append(client_id)
+            
+            try:
+                parameters = update.get_parameters()
+            except Exception as e:
+                logger.error(f"无法解析客户端 {client_id} 的参数: {e}")
+                parameters = {}
+            
+            client_updates_list.append({
+                'client_id': client_id,
+                'update_id': update.id,
+                'parameters': parameters,
+                'sample_count': update.sample_count,
+                'epochs_trained': update.epochs_trained,
+                'submitted_at': update.submitted_at.isoformat() if update.submitted_at else None,
+                'model_version': update.model_version,
+            })
+        
+        def actual_aggregation_func(valid_updates):
+            """实际的聚合函数"""
+            if not valid_updates:
+                return None
             
             client_parameters = []
-            for update in selected_updates:
-                params = ModelParameters(
-                    model_type=ModelType(model_type),
-                    version=update.model_version,
-                    parameters=update.get_parameters(),
-                    sample_count=update.sample_count,
-                    client_id=update.client.client_id if update.client else None,
-                )
-                client_parameters.append(params)
+            valid_update_objects = []
+            
+            for update_data in valid_updates:
+                update_obj = None
+                for pending in pending_updates:
+                    if pending.id == update_data.get('update_id'):
+                        update_obj = pending
+                        break
+                
+                if update_obj is None:
+                    continue
+                
+                try:
+                    params = ModelParameters(
+                        model_type=ModelType(model_type),
+                        version=update_data.get('model_version', 'unknown'),
+                        parameters=update_data['parameters'],
+                        sample_count=update_data.get('sample_count', 0),
+                        client_id=update_data.get('client_id'),
+                    )
+                    client_parameters.append(params)
+                    valid_update_objects.append(update_obj)
+                except Exception as e:
+                    logger.warning(f"创建 ModelParameters 失败: {e}")
+                    continue
+            
+            if not client_parameters:
+                return None
             
             aggregator = FedAvgAggregator(
-                min_clients=min_clients,
+                min_clients=len(client_parameters),
                 privacy_level=PrivacyLevel.HIGH
             )
             
-            aggregated = aggregator.aggregate(client_parameters)
+            try:
+                aggregated = aggregator.aggregate(client_parameters)
+                return {
+                    'aggregated_model': aggregated,
+                    'valid_updates': valid_update_objects,
+                    'client_count': len(client_parameters),
+                }
+            except Exception as e:
+                logger.error(f"FedAvg 聚合失败: {e}")
+                raise
+        
+        aggregation_result = robust_aggregator.perform_safe_aggregation(
+            all_client_updates=client_updates_list,
+            expected_client_ids=expected_client_ids,
+            aggregator_func=actual_aggregation_func,
+        )
+        
+        round_status = robust_aggregator.timeout_manager.get_round_status()
+        exclusion_stats = robust_aggregator.get_exclusion_stats()
+        
+        if not aggregation_result['success']:
+            logger.warning(f"聚合失败: {aggregation_result['message']}")
             
-            new_round_number = latest_model.training_round + 1
-            parts = latest_model.version.split('.')
-            if len(parts) >= 3:
-                new_version = f"{parts[0]}.{parts[1]}.{int(parts[2]) + 1}"
-            else:
-                new_version = f"{latest_model.version}.{new_round_number}"
-            
+            return Response({
+                'success': False,
+                'message': aggregation_result['message'],
+                'round_status': round_status,
+                'stats': aggregation_result['stats'],
+                'exclusion_details': aggregation_result['exclusion_details'],
+                'exclusion_stats': exclusion_stats,
+            })
+        
+        aggregated_data = aggregation_result['aggregated_result']
+        
+        if aggregated_data is None:
+            return Response({
+                'success': False,
+                'message': '聚合结果为空',
+                'round_status': round_status,
+                'stats': aggregation_result['stats'],
+            })
+        
+        valid_updates = aggregated_data['valid_updates']
+        aggregated_model = aggregated_data['aggregated_model']
+        
+        new_round_number = latest_model.training_round + 1
+        parts = latest_model.version.split('.')
+        if len(parts) >= 3:
+            new_version = f"{parts[0]}.{parts[1]}.{int(parts[2]) + 1}"
+        else:
+            new_version = f"{latest_model.version}.{new_round_number}"
+        
+        try:
             with transaction.atomic():
                 latest_model.is_active = False
                 latest_model.save()
@@ -454,12 +708,12 @@ class FederatedLearningAdminViewSet(viewsets.ViewSet):
                     model_type=model_type,
                     version=new_version,
                     training_round=new_round_number,
-                    clients_participated=len(selected_updates),
-                    total_samples=sum(u.sample_count for u in selected_updates),
+                    clients_participated=len(valid_updates),
+                    total_samples=sum(u.sample_count for u in valid_updates),
                     is_active=True,
-                    description=f'聚合轮次 {new_round_number} - FedAvg',
+                    description=f'聚合轮次 {new_round_number} - FedAvg (鲁棒性聚合)',
                 )
-                new_model.set_parameters(aggregated.parameters)
+                new_model.set_parameters(aggregated_model.parameters)
                 new_model.save()
                 
                 training_round = TrainingRound(
@@ -469,33 +723,168 @@ class FederatedLearningAdminViewSet(viewsets.ViewSet):
                     max_clients_allowed=max_clients,
                     old_model_version=latest_model.version,
                     new_model_version=new_version,
-                    total_samples=sum(u.sample_count for u in selected_updates),
+                    total_samples=sum(u.sample_count for u in valid_updates),
                     is_completed=True,
                     completed_at=timezone.now(),
+                    round_details={
+                        'timeout_seconds': timeout_seconds,
+                        'allow_partial_aggregation': allow_partial_aggregation,
+                        'round_status': round_status,
+                        'exclusion_stats': exclusion_stats,
+                        'original_pending_count': total_pending,
+                        'valid_count': len(valid_updates),
+                    }
                 )
                 training_round.save()
                 
-                for update in selected_updates:
+                for update in valid_updates:
                     update.status = 'aggregated'
                     update.aggregated_at = timezone.now()
                     update.global_model = new_model
                     update.save()
                 
-                training_round.client_updates.set(selected_updates)
-            
-            return Response({
-                'success': True,
-                'round_number': new_round_number,
-                'old_version': latest_model.version,
-                'new_version': new_version,
-                'clients_participated': len(selected_updates),
-                'total_samples': sum(u.sample_count for u in selected_updates),
-                'message': f'聚合完成，新版本: {new_version}',
-            })
-            
+                training_round.client_updates.set(valid_updates)
+                
+                excluded_count = total_pending - len(valid_updates)
+                if excluded_count > 0:
+                    logger.info(
+                        f"聚合完成，排除了 {excluded_count} 个异常/超时客户端. "
+                        f"原因统计: {exclusion_stats.get('common_reasons', {})}"
+                    )
+                
+                logger.info(
+                    f"鲁棒性聚合完成: "
+                    f"轮次 {new_round_number}, "
+                    f"版本 {new_version}, "
+                    f"有效客户端 {len(valid_updates)}, "
+                    f"总样本数 {sum(u.sample_count for u in valid_updates)}"
+                )
+                
+                return Response({
+                    'success': True,
+                    'round_number': new_round_number,
+                    'old_version': latest_model.version,
+                    'new_version': new_version,
+                    'clients_participated': len(valid_updates),
+                    'total_samples': sum(u.sample_count for u in valid_updates),
+                    'message': f'聚合完成，新版本: {new_version}',
+                    'robustness_info': {
+                        'original_pending_count': total_pending,
+                        'valid_count': len(valid_updates),
+                        'excluded_count': excluded_count,
+                        'round_status': round_status,
+                        'exclusion_stats': exclusion_stats,
+                        'exclusion_details': aggregation_result['exclusion_details'],
+                    },
+                })
+                
         except Exception as e:
-            logger.error(f"模型聚合失败: {e}")
+            logger.error(f"保存聚合结果失败: {e}", exc_info=True)
             return Response(
-                {'error': f'聚合失败: {str(e)}'},
+                {
+                    'success': False,
+                    'error': '保存聚合结果失败',
+                    'error_detail': str(e) if settings.DEBUG else None,
+                    'round_status': round_status,
+                },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+    
+    @action(detail=False, methods=['post'], url_path='reject-invalid-updates')
+    def reject_invalid_updates(self, request):
+        """
+        手动拒绝无效的客户端更新
+        
+        用于管理员手动清理格式错误或异常的更新
+        """
+        model_type = request.data.get('model_type', 'pose_estimation')
+        update_ids = request.data.get('update_ids', [])
+        reason = request.data.get('reason', '手动拒绝')
+        
+        if not update_ids:
+            return Response(
+                {'error': '请提供 update_ids 列表'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        updates = ClientUpdate.objects.filter(
+            id__in=update_ids,
+            status='pending'
+        )
+        
+        rejected_count = 0
+        for update in updates:
+            update.status = 'rejected'
+            update.rejection_reason = reason
+            update.save()
+            rejected_count += 1
+        
+        logger.warning(
+            f"手动拒绝了 {rejected_count} 个客户端更新. "
+            f"原因: {reason}"
+        )
+        
+        return Response({
+            'success': True,
+            'message': f'已拒绝 {rejected_count} 个更新',
+            'rejected_count': rejected_count,
+            'reason': reason,
+        })
+    
+    @action(detail=False, methods=['get'], url_path='aggregation-status')
+    def get_aggregation_status(self, request):
+        """
+        获取聚合状态信息
+        
+        用于监控当前待聚合更新的状态
+        """
+        model_type = request.query_params.get('model_type', 'pose_estimation')
+        
+        pending_updates = ClientUpdate.objects.filter(
+            status='pending'
+        ).select_related('client')
+        
+        total_pending = pending_updates.count()
+        
+        recent_updates = []
+        for update in pending_updates[:20]:
+            recent_updates.append({
+                'update_id': update.id,
+                'client_id': update.client.client_id if update.client else None,
+                'gym_name': update.client.gym_name if update.client else None,
+                'sample_count': update.sample_count,
+                'epochs_trained': update.epochs_trained,
+                'model_version': update.model_version,
+                'submitted_at': update.submitted_at.isoformat() if update.submitted_at else None,
+            })
+        
+        try:
+            latest_model = GlobalModel.objects.filter(
+                model_type=model_type,
+                is_active=True
+            ).latest('training_round')
+            
+            current_version = latest_model.version
+            current_round = latest_model.training_round
+        except GlobalModel.DoesNotExist:
+            current_version = None
+            current_round = None
+        
+        return Response({
+            'model_type': model_type,
+            'current_version': current_version,
+            'current_round': current_round,
+            'pending_updates': {
+                'count': total_pending,
+                'recent': recent_updates,
+            },
+            'recommended_action': (
+                '可以执行聚合' if total_pending >= 2 else 
+                f'等待更多客户端更新 (当前: {total_pending}, 需要: 2)'
+            ),
+            'robustness_config': {
+                'default_timeout_seconds': AGGREGATION_TIMEOUT_SECONDS,
+                'max_param_size_bytes': MAX_PARAM_SIZE_BYTES,
+                'allow_partial_aggregation': True,
+            },
+        })
